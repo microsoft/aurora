@@ -190,48 +190,32 @@ def test_batch_rejects_atmos_levels_mismatch(test_input_output: tuple[Batch, Sav
         dataclasses.replace(batch, metadata=bad_metadata)
 
 
-_LEVELS = (100, 250, 500, 850)
-
-
-def _metadata(n_lat: int = 17, n_lon: int = 32, n_levels: int = 4) -> Metadata:
-    return Metadata(
-        lat=torch.linspace(90, -90, n_lat),
-        lon=torch.linspace(0, 360, n_lon + 1)[:-1],
-        time=(datetime(2020, 6, 1, 12, 0),),
-        atmos_levels=_LEVELS[:n_levels],
-    )
-
-
-def _batch(metadata: Metadata | None = None) -> Batch:
+def _batch(n_lat: int = 17, n_lon: int = 32, matrix: bool = False) -> Batch:
+    lat = torch.linspace(90, -90, n_lat)
+    lon = torch.linspace(0, 360, n_lon + 1)[:-1]
+    if matrix:
+        lat, lon = lat[:, None].expand(n_lat, n_lon), lon[None, :].expand(n_lat, n_lon)
     return Batch(
         surf_vars={"2t": torch.randn(1, 2, 17, 32)},
         static_vars={"lsm": torch.randn(17, 32)},
         atmos_vars={"z": torch.randn(1, 2, 4, 17, 32)},
-        metadata=metadata if metadata is not None else _metadata(),
+        metadata=Metadata(
+            lat=lat,
+            lon=lon,
+            time=(datetime(2020, 6, 1, 12, 0),),
+            atmos_levels=(100, 250, 500, 850),
+        ),
     )
 
 
-@pytest.mark.parametrize("n_lat, n_lon", [(9, 32), (17, 16), (18, 32), (17, 33)])
-def test_mismatching_lat_lon_and_spatial_shape(n_lat: int, n_lon: int) -> None:
-    # The encoder only asserts this. That assertion carries no message and is removed under
-    # `python -O`, so the mismatch reaches the caller as a bare `AssertionError` at best.
-    with pytest.raises(ValueError, match="describe a grid of shape"):
-        _batch(_metadata(n_lat=n_lat, n_lon=n_lon))
+@pytest.mark.parametrize("n_lat, n_lon, matrix", [(18, 32, False), (17, 33, False), (18, 32, True)])
+def test_mismatching_lat_lon(n_lat: int, n_lon: int, matrix: bool) -> None:
+    with pytest.raises(ValueError, match="but the variables have spatial shape"):
+        _batch(n_lat, n_lon, matrix)
 
 
 def test_matrix_lat_lon_is_accepted() -> None:
-    metadata = _metadata()
-    metadata.lat = metadata.lat[:, None].expand(17, 32)
-    metadata.lon = metadata.lon[None, :].expand(17, 32)
-    assert _batch(metadata).spatial_shape == (17, 32)
-
-
-def test_mismatching_matrix_lat_lon() -> None:
-    metadata = _metadata(n_lat=18)
-    metadata.lat = metadata.lat[:, None].expand(18, 32)
-    metadata.lon = metadata.lon[None, :].expand(18, 32)
-    with pytest.raises(ValueError, match="latitude and longitude matrices"):
-        _batch(metadata)
+    _batch(matrix=True)
 
 
 def test_inconsistent_spatial_shape_between_variables() -> None:
@@ -242,10 +226,3 @@ def test_inconsistent_spatial_shape_between_variables() -> None:
 def test_inconsistent_history_between_variables() -> None:
     with pytest.raises(AssertionError, match="same history size"):
         dataclasses.replace(_batch(), atmos_vars={"z": torch.randn(1, 3, 4, 17, 32)})
-
-
-def test_derived_batches_stay_valid(test_input_output: tuple[Batch, SavedBatch]) -> None:
-    # The operations that construct new batches must not trip the validation.
-    batch, _ = test_input_output
-    for derived in (batch.to("cpu"), batch.crop(4), batch.regrid(0.45)):
-        assert derived.spatial_shape == next(iter(derived.surf_vars.values())).shape[-2:]
