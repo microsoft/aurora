@@ -7,11 +7,56 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from scipy.interpolate import RegularGridInterpolator as RGI
 
 from tests.conftest import SavedBatch
 
 from aurora import Batch, Metadata
-from aurora.batch import interpolate_numpy
+
+
+def interpolate_numpy(
+    v: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    lat_new: np.ndarray,
+    lon_new: np.ndarray,
+) -> np.ndarray:
+    """Like :func:`aurora.batch.interpolate`, but with SciPy and for NumPy tensors."""
+
+    # Implement periodic longitudes in `lon`.
+    assert (np.diff(lon) > 0).all()
+    lon = np.concatenate((lon[-1:] - 360, lon, lon[:1] + 360))
+
+    # Merge all batch dimensions into one.
+    batch_shape = v.shape[:-2]
+    v = v.reshape(-1, *v.shape[-2:])
+
+    # Loop over all batch elements.
+    vs_regridded = []
+    for vi in v:
+        # Implement periodic longitudes in `vi`.
+        vi = np.concatenate((vi[:, -1:], vi, vi[:, :1]), axis=1)
+
+        rgi = RGI(
+            (lat, lon),
+            vi,
+            method="linear",
+            bounds_error=False,  # Allow out of bounds, for the latitudes.
+            fill_value=None,  # Extrapolate latitudes if they are out of bounds.
+        )
+        lat_new_grid, lon_new_grid = np.meshgrid(
+            lat_new,
+            lon_new,
+            indexing="ij",
+            sparse=True,
+        )
+        vs_regridded.append(rgi((lat_new_grid, lon_new_grid)))
+
+    # Recreate the batch dimensions.
+    v_regridded = np.stack(vs_regridded, axis=0)
+    v_regridded = v_regridded.reshape(*batch_shape, lat_new.shape[0], lon_new.shape[0])
+
+    return v_regridded
 
 
 @pytest.mark.parametrize(
@@ -23,8 +68,11 @@ from aurora.batch import interpolate_numpy
         ),
     ],
 )
-def test_regrid_irregular_grid_and_gradients(device: str) -> None:
-    # The poles need extrapolation and longitude zero falls between the last and first columns.
+def test_regrid(device: str) -> None:
+    """Test regridding from an irregular grid against SciPy, and that the result stays on the
+    device and is differentiable."""
+    # Construct a batch on an irregular grid. The poles need extrapolation and longitude zero
+    # falls between the last and first columns.
     lat = torch.tensor([75.0, 0.0, -60.0], device=device)
     lon = torch.tensor([30.0, 103.0, 238.0, 305.0], device=device)
     field = torch.arange(12.0, device=device).reshape(4, 3).T.requires_grad_()
@@ -36,9 +84,13 @@ def test_regrid_irregular_grid_and_gradients(device: str) -> None:
         atmos_vars={"t": torch.stack((field, 2 * field))[None, None]},
         metadata=Metadata(lat=lat, lon=lon, time=(datetime(2023, 1, 1),), atmos_levels=(500, 850)),
     )
+
+    # Regrid and test the device of the new coordinates.
     result = batch.regrid(45)
     assert result.metadata.lat.device == field.device
     assert result.metadata.lon.device == field.device
+
+    # Test all variables against SciPy.
     coords = [
         c.cpu().double().numpy() for c in (lat, lon, result.metadata.lat, result.metadata.lon)
     ]
@@ -53,16 +105,14 @@ def test_regrid_irregular_grid_and_gradients(device: str) -> None:
             assert outputs[key].dtype == torch.float32
             np.testing.assert_allclose(outputs[key].detach().cpu(), expected, rtol=1e-6, atol=1e-6)
 
-    # Each interpolated basis field is a column of the linear interpolation operator.
+    # Test the gradient of a weighted sum. Each interpolated basis field is a column of the linear
+    # interpolation operator.
     basis = np.eye(field.numel()).reshape(-1, *field.shape)
+    columns = interpolate_numpy(basis, *coords).reshape(field.numel(), -1)
     weights = torch.arange(40.0, device=device).reshape(5, 8)
     (result.static_vars["z"] * weights).sum().backward()
-    expected_grad = (
-        interpolate_numpy(basis, *coords).reshape(field.numel(), -1) @ weights.cpu().numpy().ravel()
-    )
-    np.testing.assert_allclose(
-        field.grad.cpu(), expected_grad.reshape(field.shape), rtol=1e-6, atol=1e-5
-    )
+    expected_grad = (columns @ weights.cpu().numpy().ravel()).reshape(field.shape)
+    np.testing.assert_allclose(field.grad.cpu(), expected_grad, rtol=1e-6, atol=1e-5)
 
 
 def test_interpolation(test_input_output: tuple[Batch, SavedBatch]) -> None:
