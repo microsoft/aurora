@@ -11,7 +11,7 @@ import torch
 from huggingface_hub import hf_hub_download
 
 from aurora import Batch, Metadata
-from aurora.batch import interpolate_numpy
+from aurora.batch import interpolate
 
 
 class SavedMetadata(TypedDict):
@@ -69,13 +69,13 @@ def test_input_output() -> Generator[tuple[Batch, SavedBatch], None, None]:
 
         test_input["metadata"]["time"] = [PatchedDateTime(1950, 1, 1, 6, 0)]
 
-    static_vars = {
-        k: interpolate_numpy(
-            v,
-            np.linspace(90, -90, v.shape[0]),
-            np.linspace(0, 360, v.shape[1], endpoint=False),
-            test_input["metadata"]["lat"],
-            test_input["metadata"]["lon"],
+    regridded_static_vars = {
+        k: interpolate(
+            torch.from_numpy(v),
+            torch.from_numpy(np.linspace(90, -90, v.shape[0])),
+            torch.from_numpy(np.linspace(0, 360, v.shape[1], endpoint=False)),
+            torch.from_numpy(test_input["metadata"]["lat"]),
+            torch.from_numpy(test_input["metadata"]["lon"]),
         )
         for k, v in static_vars.items()
     }
@@ -83,7 +83,7 @@ def test_input_output() -> Generator[tuple[Batch, SavedBatch], None, None]:
     # Construct a proper batch from the test input.
     batch = Batch(
         surf_vars={k: torch.from_numpy(v) for k, v in test_input["surf_vars"].items()},
-        static_vars={k: torch.from_numpy(v) for k, v in static_vars.items()},
+        static_vars=regridded_static_vars,
         atmos_vars={k: torch.from_numpy(v) for k, v in test_input["atmos_vars"].items()},
         metadata=Metadata(
             lat=torch.from_numpy(test_input["metadata"]["lat"]),

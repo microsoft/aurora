@@ -8,7 +8,6 @@ from typing import Callable, List
 
 import numpy as np
 import torch
-from scipy.interpolate import RegularGridInterpolator as RGI
 
 from aurora.normalisation import (
     normalise_atmos_var,
@@ -198,14 +197,16 @@ class Batch:
     def regrid(self, res: float) -> "Batch":
         """Regrid the batch to a `res` degrees resolution.
 
-        This results in `float32` data on the CPU.
+        This uses bilinear interpolation. The result is `float32`, stays on the device of the
+        batch, and is differentiable.
 
-        This function is not optimised for either speed or accuracy. Use at your own risk.
+        This function is not optimised for accuracy. Use at your own risk.
         """
 
         shape = (round(180 / res) + 1, round(360 / res))
-        lat_new = torch.from_numpy(np.linspace(90, -90, shape[0]))
-        lon_new = torch.from_numpy(np.linspace(0, 360, shape[1], endpoint=False))
+        device = self.metadata.lat.device
+        lat_new = torch.from_numpy(np.linspace(90, -90, shape[0])).to(device)
+        lon_new = torch.from_numpy(np.linspace(0, 360, shape[1], endpoint=False)).to(device)
         interpolate_res = partial(
             interpolate,
             lat=self.metadata.lat,
@@ -389,59 +390,44 @@ def interpolate(
     lon_new: torch.Tensor,
 ) -> torch.Tensor:
     """Interpolate a variable `v` with latitudes `lat` and longitudes `lon` to new latitudes
-    `lat_new` and new longitudes `lon_new`."""
-    # Perform the interpolation in double precision.
-    return torch.from_numpy(
-        interpolate_numpy(
-            v.double().numpy(),
-            lat.double().numpy(),
-            lon.double().numpy(),
-            lat_new.double().numpy(),
-            lon_new.double().numpy(),
+    `lat_new` and new longitudes `lon_new`.
+
+    Like in :class:`.Metadata`, `lat` must be strictly decreasing and `lon` strictly increasing.
+    """
+    # Validate the input.
+    if not lat.dim() == lon.dim() == 1:
+        raise ValueError("The latitudes and longitudes must be vectors.")
+    if len(lat) < 2 or len(lon) < 1:
+        raise ValueError("Interpolation requires at least two latitudes and one longitude.")
+    if v.shape[-2:] != (len(lat), len(lon)):
+        raise ValueError(
+            f"The spatial shape `{tuple(v.shape[-2:])}` of the variable must match the "
+            f"`{len(lat)}` latitudes and `{len(lon)}` longitudes."
         )
-    ).float()
+
+    # Perform the interpolation in double precision on the device of `v`.
+    lat = lat.to(v.device, torch.float64)
+    lon = lon.to(v.device, torch.float64)
+    lat_new = lat_new.to(v.device, torch.float64)
+    lon_new = lon_new.to(v.device, torch.float64)
+
+    # Interpolate along the latitudes. These are decreasing, so flip them and undo the flip in the
+    # indices.
+    i, w = _neighbours(lat.flip(0), lat_new)
+    i = len(lat) - 1 - i
+    w = w[:, None]
+    v = (1 - w) * v[..., i, :] + w * v[..., i - 1, :]
+
+    # Interpolate along the longitudes. Implement periodic longitudes by padding `lon` with one
+    # point on either side and wrapping the indices back.
+    i, w = _neighbours(torch.cat((lon[-1:] - 360, lon, lon[:1] + 360)), lon_new)
+    v = (1 - w) * v[..., (i - 1) % len(lon)] + w * v[..., i % len(lon)]
+
+    return v.float()
 
 
-def interpolate_numpy(
-    v: np.ndarray,
-    lat: np.ndarray,
-    lon: np.ndarray,
-    lat_new: np.ndarray,
-    lon_new: np.ndarray,
-) -> np.ndarray:
-    """Like :func:`.interpolate`, but for NumPy tensors."""
-
-    # Implement periodic longitudes in `lon`.
-    assert (np.diff(lon) > 0).all()
-    lon = np.concatenate((lon[-1:] - 360, lon, lon[:1] + 360))
-
-    # Merge all batch dimensions into one.
-    batch_shape = v.shape[:-2]
-    v = v.reshape(-1, *v.shape[-2:])
-
-    # Loop over all batch elements.
-    vs_regridded = []
-    for vi in v:
-        # Implement periodic longitudes in `vi`.
-        vi = np.concatenate((vi[:, -1:], vi, vi[:, :1]), axis=1)
-
-        rgi = RGI(
-            (lat, lon),
-            vi,
-            method="linear",
-            bounds_error=False,  # Allow out of bounds, for the latitudes.
-            fill_value=None,  # Extrapolate latitudes if they are out of bounds.
-        )
-        lat_new_grid, lon_new_grid = np.meshgrid(
-            lat_new,
-            lon_new,
-            indexing="ij",
-            sparse=True,
-        )
-        vs_regridded.append(rgi((lat_new_grid, lon_new_grid)))
-
-    # Recreate the batch dimensions.
-    v_regridded = np.stack(vs_regridded, axis=0)
-    v_regridded = v_regridded.reshape(*batch_shape, lat_new.shape[0], lon_new.shape[0])
-
-    return v_regridded
+def _neighbours(x: torch.Tensor, x_new: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """For increasing `x`, find `i` and `w` such that `x_new = (1 - w) * x[i] + w * x[i + 1]`."""
+    # Clamp the indices to extrapolate outside of the range of `x`.
+    i = torch.searchsorted(x, x_new, right=True).clamp(1, len(x) - 1) - 1
+    return i, (x_new - x[i]) / (x[i + 1] - x[i])
