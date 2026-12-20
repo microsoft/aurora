@@ -547,8 +547,9 @@ the normalisation to the given tuple consisting of a new location and scale.</p>
 <dt class="sig sig-object py" id="aurora.Batch.regrid">
 <span class="sig-name descname"><span class="pre">regrid</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">res</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#aurora.Batch" title="aurora.batch.Batch"><span class="pre">Batch</span></a></span></span><a class="reference internal" href="_modules/aurora/batch.html#Batch.regrid"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#aurora.Batch.regrid" title="Link to this definition">#</a></dt>
 <dd><p>Regrid the batch to a <cite>res</cite> degrees resolution.</p>
-<p>This results in <cite>float32</cite> data on the CPU.</p>
-<p>This function is not optimised for either speed or accuracy. Use at your own risk.</p>
+<p>This uses bilinear interpolation. The result is <cite>float32</cite>, stays on the device of the
+batch, and is differentiable.</p>
+<p>This function is not optimised for accuracy. Use at your own risk.</p>
 </dd></dl>
 
 <dl class="py property">
