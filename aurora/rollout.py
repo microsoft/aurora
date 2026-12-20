@@ -2,7 +2,6 @@
 
 import dataclasses
 import math
-from contextlib import closing
 from typing import Generator, Optional, Sequence
 
 import torch
@@ -101,9 +100,8 @@ def rollout(
         :class:`aurora.Batch`: The prediction after every (sub-)step.
 
     Note:
-        If stopping early, explicitly close the generator (for example, with
-        :func:`contextlib.closing`) to disable noise accumulation and clear its cache.
-        A `break` alone does not close a generator that is still referenced.
+        Noise accumulation is disabled again when the generator is exhausted or closed. If you stop
+        early and keep a reference to the generator, close it yourself with `.close()`.
     """
     # We will need to concatenate data, so ensure that everything is already of the right form.
     batch = model.batch_transform_hook(batch)  # This might modify the available variables.
@@ -157,7 +155,8 @@ def rollout(
                     pred = model.apply_rollout_input_clipping(pred)
                 batch = _advance_batch(batch, pred)
     finally:
-        # Also reset when explicitly closed, cancelled, or a forward pass raises.
+        # Disable noise accumulation, in case the model will be used for normal inference or
+        # training afterwards. This also runs when the roll-out is closed early or raises.
         model.set_noise_accumulation(n=0)
 
 
@@ -201,16 +200,13 @@ def rollout_ensemble(
         raise ValueError("`rollout_ensemble` requires a stochastic model.")
 
     batch = tile_batch(batch, num_ensemble_members)
-    with closing(
-        rollout(
-            model,
-            batch,
-            steps,
-            fine_lead_times=fine_lead_times,
-            use_noise_accumulation=use_noise_accumulation,
-            apply_rollout_input_clipping=apply_rollout_input_clipping,
-            generator=generator,
-        )
-    ) as predictions:
-        for pred in predictions:
-            yield split_batch(pred, num_ensemble_members)
+    for pred in rollout(
+        model,
+        batch,
+        steps,
+        fine_lead_times=fine_lead_times,
+        use_noise_accumulation=use_noise_accumulation,
+        apply_rollout_input_clipping=apply_rollout_input_clipping,
+        generator=generator,
+    ):
+        yield split_batch(pred, num_ensemble_members)
