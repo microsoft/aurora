@@ -190,7 +190,13 @@ def test_batch_rejects_atmos_levels_mismatch(test_input_output: tuple[Batch, Sav
         dataclasses.replace(batch, metadata=bad_metadata)
 
 
-def _batch(n_lat: int = 17, n_lon: int = 32, matrix: bool = False) -> Batch:
+def _make_batch(n_lat: int = 17, n_lon: int = 32, matrix: bool = False) -> Batch:
+    """Construct a batch whose variables have spatial shape `(17, 32)`.
+
+    The latitudes and longitudes describe an `n_lat` by `n_lon` grid, so values other than the
+    defaults give latitudes and longitudes that do not match the variables. If `matrix` is `True`,
+    they are matrices rather than vectors.
+    """
     lat = torch.linspace(90, -90, n_lat)
     lon = torch.linspace(0, 360, n_lon + 1)[:-1]
     if matrix:
@@ -211,18 +217,18 @@ def _batch(n_lat: int = 17, n_lon: int = 32, matrix: bool = False) -> Batch:
 @pytest.mark.parametrize("n_lat, n_lon, matrix", [(18, 32, False), (17, 33, False), (18, 32, True)])
 def test_mismatching_lat_lon(n_lat: int, n_lon: int, matrix: bool) -> None:
     with pytest.raises(ValueError, match="but the variables have spatial shape"):
-        _batch(n_lat, n_lon, matrix)
+        _make_batch(n_lat, n_lon, matrix)
 
 
 def test_matrix_lat_lon_is_accepted() -> None:
-    _batch(matrix=True)
+    _make_batch(matrix=True)
 
 
 def test_inconsistent_spatial_shape_between_variables() -> None:
     with pytest.raises(AssertionError, match="same spatial shape"):
-        dataclasses.replace(_batch(), static_vars={"lsm": torch.randn(9, 32)})
+        dataclasses.replace(_make_batch(), static_vars={"lsm": torch.randn(9, 32)})
 
 
 def test_inconsistent_history_between_variables() -> None:
     with pytest.raises(AssertionError, match="same history size"):
-        dataclasses.replace(_batch(), atmos_vars={"z": torch.randn(1, 3, 4, 17, 32)})
+        dataclasses.replace(_make_batch(), atmos_vars={"z": torch.randn(1, 3, 4, 17, 32)})
