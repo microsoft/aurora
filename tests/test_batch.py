@@ -12,6 +12,7 @@ from scipy.interpolate import RegularGridInterpolator as RGI
 from tests.conftest import SavedBatch
 
 from aurora import Batch, Metadata
+from aurora.batch import interpolate
 
 
 def interpolate_numpy(
@@ -59,15 +60,10 @@ def interpolate_numpy(
     return v_regridded
 
 
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-        ),
-    ],
-)
+requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=requires_cuda)])
 def test_regrid(device: str) -> None:
     """Test regridding from an irregular grid against SciPy, and that the result stays on the
     device and is differentiable."""
@@ -113,6 +109,17 @@ def test_regrid(device: str) -> None:
     (result.static_vars["z"] * weights).sum().backward()
     expected_grad = (columns @ weights.cpu().numpy().ravel()).reshape(field.shape)
     np.testing.assert_allclose(field.grad.cpu(), expected_grad, rtol=1e-6, atol=1e-5)
+
+
+def test_interpolate_rejects_invalid_coordinates() -> None:
+    lat = torch.tensor([30.0, -30.0])
+    lon = torch.tensor([0.0, 180.0])
+    lat_grid, lon_grid = torch.meshgrid(lat, lon, indexing="ij")
+    v = torch.ones(2, 2)
+    with pytest.raises(ValueError, match="must be vectors"):
+        interpolate(v, lat_grid, lon_grid, lat, lon)
+    with pytest.raises(ValueError, match="at least two latitudes"):
+        interpolate(v[:1], lat[:1], lon, lat, lon)
 
 
 def test_interpolation(test_input_output: tuple[Batch, SavedBatch]) -> None:

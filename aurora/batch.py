@@ -395,8 +395,10 @@ def interpolate(
     Like in :class:`.Metadata`, `lat` must be strictly decreasing and `lon` strictly increasing.
     """
     # Validate the input.
-    if not (lat.dim() == lon.dim() == 1 and len(lat) and len(lon)):
-        raise ValueError("The latitudes and longitudes must be non-empty vectors.")
+    if not lat.dim() == lon.dim() == 1:
+        raise ValueError("The latitudes and longitudes must be vectors.")
+    if len(lat) < 2 or len(lon) < 1:
+        raise ValueError("Interpolation requires at least two latitudes and one longitude.")
     if v.shape[-2:] != (len(lat), len(lon)):
         raise ValueError(
             f"The spatial shape `{tuple(v.shape[-2:])}` of the variable must match the "
@@ -409,15 +411,12 @@ def interpolate(
     lat_new = lat_new.to(v.device, torch.float64)
     lon_new = lon_new.to(v.device, torch.float64)
 
-    # A grid with a single latitude is constant along that axis.
-    if len(lat) == 1:
-        v = v.expand(*v.shape[:-2], len(lat_new), -1)
-    else:
-        # Latitudes are decreasing, so flip them and undo the flip in the indices.
-        i, w = _neighbours(lat.flip(0), lat_new)
-        i = len(lat) - 1 - i
-        w = w[:, None]
-        v = (1 - w) * v[..., i, :] + w * v[..., i - 1, :]
+    # Interpolate along the latitudes. These are decreasing, so flip them and undo the flip in the
+    # indices.
+    i, w = _neighbours(lat.flip(0), lat_new)
+    i = len(lat) - 1 - i
+    w = w[:, None]
+    v = (1 - w) * v[..., i, :] + w * v[..., i - 1, :]
 
     # Interpolate along the longitudes. Implement periodic longitudes by padding `lon` with one
     # point on either side and wrapping the indices back.
