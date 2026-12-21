@@ -98,6 +98,10 @@ def rollout(
 
     Yields:
         :class:`aurora.Batch`: The prediction after every (sub-)step.
+
+    Note:
+        Noise accumulation is disabled again when the generator is exhausted or closed. If you stop
+        early and keep a reference to the generator, close it yourself with `.close()`.
     """
     # We will need to concatenate data, so ensure that everything is already of the right form.
     batch = model.batch_transform_hook(batch)  # This might modify the available variables.
@@ -123,36 +127,37 @@ def rollout(
     if use_noise_accumulation and fine_lead_times is not None:
         model.set_noise_accumulation(n=len(fine_lead_times))
 
-    # Pre-compute the base lead-time tensor for models with variable lead time support.
-    base_lead_times: Optional[torch.Tensor] = None
-    if model.variable_lead_time:
-        base_lead_times = _make_lead_time_tensor(batch, model.timestep.total_seconds() / 3600.0)
+    try:
+        # Pre-compute the base lead-time tensor for models with variable lead time support.
+        base_lead_times: Optional[torch.Tensor] = None
+        if model.variable_lead_time:
+            base_lead_times = _make_lead_time_tensor(batch, model.timestep.total_seconds() / 3600.0)
 
-    for _ in range(steps):
-        if fine_lead_times is not None:
-            # Inner loop: iterate over sub-step lead times.
-            for lt_hours in fine_lead_times:
-                sub_lead_times = _make_lead_time_tensor(batch, lt_hours)
-                pred = model.forward(batch, lead_times=sub_lead_times, generator=generator)
+        for _ in range(steps):
+            if fine_lead_times is not None:
+                # Inner loop: iterate over sub-step lead times.
+                for lt_hours in fine_lead_times:
+                    sub_lead_times = _make_lead_time_tensor(batch, lt_hours)
+                    pred = model.forward(batch, lead_times=sub_lead_times, generator=generator)
+
+                    yield pred
+
+                # If desired, apply clipping before feeding predictions back as inputs.
+                if apply_rollout_input_clipping:
+                    pred = model.apply_rollout_input_clipping(pred)
+                batch = _advance_batch(batch, pred)
+            else:
+                pred = model.forward(batch, lead_times=base_lead_times, generator=generator)
 
                 yield pred
 
-            # If desired, apply clipping before feeding predictions back as inputs.
-            if apply_rollout_input_clipping:
-                pred = model.apply_rollout_input_clipping(pred)
-            batch = _advance_batch(batch, pred)
-        else:
-            pred = model.forward(batch, lead_times=base_lead_times, generator=generator)
-
-            yield pred
-
-            if apply_rollout_input_clipping:
-                pred = model.apply_rollout_input_clipping(pred)
-            batch = _advance_batch(batch, pred)
-
-    # Disable noise accumulation after roll-out is complete, in case the model will be used for
-    # normal inference or training afterwards.
-    model.set_noise_accumulation(n=0)
+                if apply_rollout_input_clipping:
+                    pred = model.apply_rollout_input_clipping(pred)
+                batch = _advance_batch(batch, pred)
+    finally:
+        # Disable noise accumulation, in case the model will be used for normal inference or
+        # training afterwards. This also runs when the roll-out is closed early or raises.
+        model.set_noise_accumulation(n=0)
 
 
 def rollout_ensemble(
@@ -183,6 +188,9 @@ def rollout_ensemble(
 
     Raises:
         ValueError: If `num_ensemble_members` is less than `1` or if `model` is not stochastic.
+
+    Note:
+        As for :func:`rollout`, explicitly close the generator if stopping early.
     """
     if num_ensemble_members < 1:
         raise ValueError(
