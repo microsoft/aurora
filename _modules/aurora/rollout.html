@@ -457,6 +457,10 @@ document.write(`
 
 <span class="sd">    Yields:</span>
 <span class="sd">        :class:`aurora.Batch`: The prediction after every (sub-)step.</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        Noise accumulation is disabled again when the generator is exhausted or closed. If you stop</span>
+<span class="sd">        early and keep a reference to the generator, close it yourself with `.close()`.</span>
 <span class="sd">    """</span>
     <span class="c1"># We will need to concatenate data, so ensure that everything is already of the right form.</span>
     <span class="n">batch</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">batch_transform_hook</span><span class="p">(</span><span class="n">batch</span><span class="p">)</span>  <span class="c1"># This might modify the available variables.</span>
@@ -482,36 +486,37 @@ document.write(`
     <span class="k">if</span> <span class="n">use_noise_accumulation</span> <span class="ow">and</span> <span class="n">fine_lead_times</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">model</span><span class="o">.</span><span class="n">set_noise_accumulation</span><span class="p">(</span><span class="n">n</span><span class="o">=</span><span class="nb">len</span><span class="p">(</span><span class="n">fine_lead_times</span><span class="p">))</span>
 
-    <span class="c1"># Pre-compute the base lead-time tensor for models with variable lead time support.</span>
-    <span class="n">base_lead_times</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
-    <span class="k">if</span> <span class="n">model</span><span class="o">.</span><span class="n">variable_lead_time</span><span class="p">:</span>
-        <span class="n">base_lead_times</span> <span class="o">=</span> <span class="n">_make_lead_time_tensor</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">timestep</span><span class="o">.</span><span class="n">total_seconds</span><span class="p">()</span> <span class="o">/</span> <span class="mf">3600.0</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="c1"># Pre-compute the base lead-time tensor for models with variable lead time support.</span>
+        <span class="n">base_lead_times</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">model</span><span class="o">.</span><span class="n">variable_lead_time</span><span class="p">:</span>
+            <span class="n">base_lead_times</span> <span class="o">=</span> <span class="n">_make_lead_time_tensor</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">timestep</span><span class="o">.</span><span class="n">total_seconds</span><span class="p">()</span> <span class="o">/</span> <span class="mf">3600.0</span><span class="p">)</span>
 
-    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">steps</span><span class="p">):</span>
-        <span class="k">if</span> <span class="n">fine_lead_times</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="c1"># Inner loop: iterate over sub-step lead times.</span>
-            <span class="k">for</span> <span class="n">lt_hours</span> <span class="ow">in</span> <span class="n">fine_lead_times</span><span class="p">:</span>
-                <span class="n">sub_lead_times</span> <span class="o">=</span> <span class="n">_make_lead_time_tensor</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lt_hours</span><span class="p">)</span>
-                <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lead_times</span><span class="o">=</span><span class="n">sub_lead_times</span><span class="p">,</span> <span class="n">generator</span><span class="o">=</span><span class="n">generator</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">steps</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">fine_lead_times</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="c1"># Inner loop: iterate over sub-step lead times.</span>
+                <span class="k">for</span> <span class="n">lt_hours</span> <span class="ow">in</span> <span class="n">fine_lead_times</span><span class="p">:</span>
+                    <span class="n">sub_lead_times</span> <span class="o">=</span> <span class="n">_make_lead_time_tensor</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lt_hours</span><span class="p">)</span>
+                    <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lead_times</span><span class="o">=</span><span class="n">sub_lead_times</span><span class="p">,</span> <span class="n">generator</span><span class="o">=</span><span class="n">generator</span><span class="p">)</span>
+
+                    <span class="k">yield</span> <span class="n">pred</span>
+
+                <span class="c1"># If desired, apply clipping before feeding predictions back as inputs.</span>
+                <span class="k">if</span> <span class="n">apply_rollout_input_clipping</span><span class="p">:</span>
+                    <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">apply_rollout_input_clipping</span><span class="p">(</span><span class="n">pred</span><span class="p">)</span>
+                <span class="n">batch</span> <span class="o">=</span> <span class="n">_advance_batch</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">pred</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lead_times</span><span class="o">=</span><span class="n">base_lead_times</span><span class="p">,</span> <span class="n">generator</span><span class="o">=</span><span class="n">generator</span><span class="p">)</span>
 
                 <span class="k">yield</span> <span class="n">pred</span>
 
-            <span class="c1"># If desired, apply clipping before feeding predictions back as inputs.</span>
-            <span class="k">if</span> <span class="n">apply_rollout_input_clipping</span><span class="p">:</span>
-                <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">apply_rollout_input_clipping</span><span class="p">(</span><span class="n">pred</span><span class="p">)</span>
-            <span class="n">batch</span> <span class="o">=</span> <span class="n">_advance_batch</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">pred</span><span class="p">)</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">lead_times</span><span class="o">=</span><span class="n">base_lead_times</span><span class="p">,</span> <span class="n">generator</span><span class="o">=</span><span class="n">generator</span><span class="p">)</span>
-
-            <span class="k">yield</span> <span class="n">pred</span>
-
-            <span class="k">if</span> <span class="n">apply_rollout_input_clipping</span><span class="p">:</span>
-                <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">apply_rollout_input_clipping</span><span class="p">(</span><span class="n">pred</span><span class="p">)</span>
-            <span class="n">batch</span> <span class="o">=</span> <span class="n">_advance_batch</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">pred</span><span class="p">)</span>
-
-    <span class="c1"># Disable noise accumulation after roll-out is complete, in case the model will be used for</span>
-    <span class="c1"># normal inference or training afterwards.</span>
-    <span class="n">model</span><span class="o">.</span><span class="n">set_noise_accumulation</span><span class="p">(</span><span class="n">n</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></div>
+                <span class="k">if</span> <span class="n">apply_rollout_input_clipping</span><span class="p">:</span>
+                    <span class="n">pred</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">apply_rollout_input_clipping</span><span class="p">(</span><span class="n">pred</span><span class="p">)</span>
+                <span class="n">batch</span> <span class="o">=</span> <span class="n">_advance_batch</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">pred</span><span class="p">)</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="c1"># Disable noise accumulation, in case the model will be used for normal inference or</span>
+        <span class="c1"># training afterwards. This also runs when the roll-out is closed early or raises.</span>
+        <span class="n">model</span><span class="o">.</span><span class="n">set_noise_accumulation</span><span class="p">(</span><span class="n">n</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></div>
 
 
 
@@ -545,6 +550,9 @@ document.write(`
 
 <span class="sd">    Raises:</span>
 <span class="sd">        ValueError: If `num_ensemble_members` is less than `1` or if `model` is not stochastic.</span>
+
+<span class="sd">    Note:</span>
+<span class="sd">        As for :func:`rollout`, explicitly close the generator if stopping early.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">num_ensemble_members</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>

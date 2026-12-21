@@ -723,6 +723,11 @@ Default: <cite>True</cite>.</p></li>
 <dd class="field-odd"><p><a class="reference internal" href="#aurora.Batch" title="aurora.Batch"><code class="xref py py-class docutils literal notranslate"><span class="pre">aurora.Batch</span></code></a> – The prediction after every (sub-)step.</p>
 </dd>
 </dl>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Noise accumulation is disabled again when the generator is exhausted or closed. If you stop
+early and keep a reference to the generator, close it yourself with <cite>.close()</cite>.</p>
+</div>
 </dd></dl>
 
 <dl class="py function">
@@ -756,6 +761,10 @@ member receives independent noise. All other arguments are as for <a class="refe
 <dd class="field-even"><p><strong>ValueError</strong> – If <cite>num_ensemble_members</cite> is less than <cite>1</cite> or if <cite>model</cite> is not stochastic.</p>
 </dd>
 </dl>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>As for <a class="reference internal" href="#aurora.rollout" title="aurora.rollout"><code class="xref py py-func docutils literal notranslate"><span class="pre">rollout()</span></code></a>, explicitly close the generator if stopping early.</p>
+</div>
 </dd></dl>
 
 </section>
