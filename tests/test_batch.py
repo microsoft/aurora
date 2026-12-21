@@ -224,6 +224,12 @@ def test_matrix_lat_lon_is_accepted() -> None:
     _make_batch(matrix=True)
 
 
+def test_crop_matrix_lat_lon() -> None:
+    """Test that `Batch.crop` also crops matrix-valued latitudes and longitudes."""
+    batch = _make_batch(matrix=True).crop(patch_size=4)
+    assert batch.metadata.lat.shape == batch.metadata.lon.shape == (16, 32)
+
+
 def test_inconsistent_spatial_shape_between_variables() -> None:
     with pytest.raises(AssertionError, match="same spatial shape"):
         dataclasses.replace(_make_batch(), static_vars={"lsm": torch.randn(9, 32)})

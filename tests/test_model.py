@@ -2,7 +2,7 @@
 
 import dataclasses
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import cast
 
 import numpy as np
@@ -12,7 +12,7 @@ import torch.distributed as dist
 
 from tests.conftest import SavedBatch, SavedMetadata
 
-from aurora import Aurora, AuroraSmallPretrained, Batch
+from aurora import Aurora, AuroraAirPollution, AuroraSmallPretrained, Batch, Metadata
 
 
 @pytest.fixture(scope="session")
@@ -208,3 +208,36 @@ def test_aurora_small_flags(test_input_output: tuple[Batch, SavedBatch]) -> None
                     pred2.atmos_vars[k],
                     rtol=5e-2,
                 )
+
+
+def test_aurora_air_pollution_batch_size() -> None:
+    """Test that `AuroraAirPollution` predicts differences for a batch size above one."""
+    # Construct a small model.
+    model = AuroraAirPollution(
+        encoder_depths=(2, 2),
+        encoder_num_heads=(4, 8),
+        decoder_depths=(2, 2),
+        decoder_num_heads=(8, 4),
+        embed_dim=64,
+        num_heads=4,
+        use_lora=False,
+    )
+
+    # Construct a batch with batch size two.
+    batch = Batch(
+        surf_vars={k: torch.randn(2, 2, 12, 24) for k in model.surf_vars},
+        static_vars={k: torch.randn(12, 24) for k in model.static_vars},
+        atmos_vars={k: torch.randn(2, 2, 4, 12, 24) for k in model.atmos_vars},
+        metadata=Metadata(
+            lat=torch.linspace(90, -90, 12),
+            lon=torch.linspace(0, 360, 24 + 1)[:-1],
+            time=(datetime(2020, 6, 1, 12, 0),) * 2,
+            atmos_levels=(100, 250, 500, 850),
+        ),
+    )
+
+    # Test that the prediction keeps the batch size.
+    with torch.inference_mode():
+        pred = model.forward(batch)
+    assert pred.surf_vars["pm1"].shape == (2, 1, 12, 24)
+    assert pred.atmos_vars["co"].shape == (2, 1, 4, 12, 24)
