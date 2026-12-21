@@ -190,7 +190,7 @@ def rollout_ensemble(
         ValueError: If `num_ensemble_members` is less than `1` or if `model` is not stochastic.
 
     Note:
-        As for :func:`rollout`, explicitly close the generator if stopping early.
+        As for :func:`rollout`, close the generator if you stop early and keep a reference to it.
     """
     if num_ensemble_members < 1:
         raise ValueError(

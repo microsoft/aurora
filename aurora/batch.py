@@ -201,13 +201,15 @@ class Batch:
         if h % patch_size == 0:
             return self
         elif h % patch_size == 1:
+            lon = self.metadata.lon
             return Batch(
                 surf_vars={k: v[..., :-1, :] for k, v in self.surf_vars.items()},
                 static_vars={k: v[..., :-1, :] for k, v in self.static_vars.items()},
                 atmos_vars={k: v[..., :-1, :] for k, v in self.atmos_vars.items()},
                 metadata=Metadata(
                     lat=self.metadata.lat[:-1],
-                    lon=self.metadata.lon,
+                    # Matrix-valued longitudes also have a latitude dimension.
+                    lon=lon[:-1] if lon.dim() == 2 else lon,
                     atmos_levels=self.metadata.atmos_levels,
                     time=self.metadata.time,
                     rollout_step=self.metadata.rollout_step,

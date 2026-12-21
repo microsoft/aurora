@@ -925,7 +925,9 @@ class AuroraAirPollution(Aurora):
             name: str,
         ) -> torch.Tensor:
             if name in dim_lookup:
-                return model[name] + (1 + model[f"{name}_mod"]) * prev[name][:, dim_lookup[name]]
+                # Select the previous step. Keep the history dimension to match the prediction.
+                prev_step = prev[name][:, dim_lookup[name], None]
+                return model[name] + (1 + model[f"{name}_mod"]) * prev_step
             else:
                 return model[name]
 
