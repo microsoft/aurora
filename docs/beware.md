@@ -32,6 +32,28 @@ Specific versions of Aurora require specific versions of HRES IFS:
 Aurora 0.25° Fine-Tuned requires IFS HRES T0,
 and Aurora 0.1° Fine-Tuned requires IFS HRES analysis.
 
+## Running Aurora on Part of the Globe
+
+You can run Aurora on a batch that covers only part of the globe,
+e.g. to save memory.
+Be aware that the prediction will then differ from the prediction for the full globe,
+and not only near the edges of the batch.
+One reason is that the Swin backbone groups the latent grid into windows,
+and that this grouping depends on the size of the batch.
+Unless the batch is chosen carefully,
+every window contains different neighbours than in a run on the full globe.
+Aurora warns you when this happens and suggests the smallest band of latitudes
+that contains your batch and that is grouped into windows like the full globe.
+
+Even if the windows line up,
+the windows that touch an edge of the batch are different,
+and this difference spreads inwards with every block and every roll-out step.
+For the best agreement with a run on the full globe,
+let the batch start at one of the poles,
+use all longitudes,
+and keep the region you care about far from the edges of the batch.
+See [issue #87](https://github.com/microsoft/aurora/issues/87) for a discussion.
+
 ## Deterministic and Reproducible Output
 
 If you require deterministic and reproducible output,
