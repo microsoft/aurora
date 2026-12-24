@@ -27,6 +27,7 @@ from aurora.model.encoder import Perceiver3DEncoder
 from aurora.model.lora import LoRAMode
 from aurora.model.perceiver import PerceiverAttention
 from aurora.model.swin3d import NoiseGenerator, Swin3DTransformerBackbone, WindowAttention
+from aurora.model.util import check_window_alignment
 from aurora.normalisation import log_transform, log_untransform
 
 __all__ = [
@@ -373,6 +374,15 @@ class Aurora(torch.nn.Module):
         batch = batch.normalise(surf_stats=self.surf_stats)
         batch = batch.crop(patch_size=self.patch_size)
         batch = batch.to(p.device)
+
+        misalignment = check_window_alignment(
+            batch.metadata.lat,
+            patch_size=self.patch_size,
+            window_height=self.backbone.window_size[1],
+            num_stages=self.backbone.num_encoder_layers,
+        )
+        if misalignment is not None:
+            warnings.warn(misalignment, stacklevel=2)
 
         H, W = batch.spatial_shape
         patch_res = (
