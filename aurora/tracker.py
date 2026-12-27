@@ -116,7 +116,8 @@ def extrapolate(lats: list[float], lons: list[float]) -> tuple[float, float]:
         lats = lats[-8:]
         lons = lons[-8:]
         n = len(lats)
-        fit = np.polyfit(np.arange(n), np.stack((lats, lons), axis=-1), 1)
+        # Unwrap the longitudes, because 359 and 1 are only two degrees apart.
+        fit = np.polyfit(np.arange(n), np.stack((lats, np.unwrap(lons, period=360)), axis=-1), 1)
         return np.polyval(fit, n)
 
 
